@@ -67,12 +67,45 @@ Complete the TODOs in configuration, model loading and inference, service valida
 
 Add your answers below after implementing the service:
 
-1. Why should the model be loaded once rather than for every request?
-2. Why is a health endpoint useful?
-3. What should happen when inference fails?
-4. Why should application logic be separated from the API layer?
-5. What metrics would you monitor in a real production LLM service?
-6. What limitations does this simple service have?
+1. **Why should the model be loaded once rather than for every request?**
+   Loading reads the weights from disk (or downloads them) and builds the
+   model in memory, which takes far longer than one inference. Doing it per
+   request would add that cost to every call and multiply memory use under
+   concurrent load. This service loads the model once in the FastAPI
+   `lifespan` startup hook and keeps it in `src/model.py`'s module cache.
+2. **Why is a health endpoint useful?**
+   It gives load balancers, container orchestrators (for example Kubernetes
+   liveness/readiness probes), and monitoring a cheap way to ask "is this
+   instance up and ready?" without running inference. `/health` here also
+   reports `model_loaded`, so a caller can tell a started process from one
+   that is ready to serve.
+3. **What should happen when inference fails?**
+   The service should return a clear error status instead of crashing or
+   hanging: 422 for bad input (empty, whitespace-only, too long) and 500
+   for an unexpected model failure, with a generic message so internal
+   details are not leaked. The failure is logged with its stack trace, and
+   the request and its latency are still counted in the metrics.
+4. **Why should application logic be separated from the API layer?**
+   `src/model.py` owns the model, `src/service.py` owns validation and the
+   response shape, and `src/api.py` only translates HTTP to function calls.
+   Each layer can be tested on its own with fakes, the same logic could be
+   reused from a CLI or a batch job, and the web framework could change
+   without touching the model code.
+5. **What metrics would you monitor in a real production LLM service?**
+   Request rate, error rate by status code, latency percentiles (p50, p95,
+   p99) and time to first token, input and output token counts, throughput
+   (tokens per second), queue length and concurrency, CPU/GPU utilization
+   and memory, model load time and restarts, and cost per request. Quality
+   signals such as user feedback, refusal rate, and guardrail hits matter
+   too.
+6. **What limitations does this simple service have?**
+   Metrics live in process memory, so they reset on restart, are not shared
+   between workers, and only report an average (no percentiles). Inference
+   is synchronous with no batching, timeout, rate limiting, or
+   authentication. There is no request queue or GPU support, the response
+   is not streamed, and `tiny-gpt2` is a test model whose output is not
+   meaningful. The Docker image also downloads the model at startup instead
+   of baking it in.
 
 ## Copilot Policy
 
